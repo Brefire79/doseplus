@@ -20,6 +20,10 @@ Formato: épico de hardening executado em lotes (ver [PRD](PRD_HARDENING_DOSECHE
 ### Service Worker
 - A limpeza na ativação do `sw.js` passou a apagar só caches antigos do próprio app (`k.indexOf('dosecheck-') === 0 && k !== CACHE`). Antes apagava qualquer cache da origem. "Forçar atualização" já se limitava a `dosecheck-`.
 
+### Publicação
+- Preview em 2026-11-28 (`6b0a4ab7174f9d1aeaf830b1--doseplus.netlify.app`), testado e aprovado pelo usuário.
+- Publicado em produção (doseplus.netlify.app) em 2026-11-28, a partir de pasta limpa com os 12 arquivos do `doseplus-v2.7.0-netlify.zip`. Commit `df98322` (branch `feat/editar-excluir-doses`), deploy `6b0a4babf0607598e22fe015`.
+
 ### Preservação de dados (auditoria antes do deploy, 2026-11-28)
 Feita com dados reais de navegador (IndexedDB + localStorage), trocando os arquivos servidos entre a v2.6.1 (`55ecbda`) e a v2.7.0 na mesma origem. O backup de teste tinha 7 doses: 3 sem `id`, 1 com `id` numérico, 2 com `id` duplicado, 1 de outro medicamento, campo desconhecido (`extra`), notas com `<b>` e `&`, além de pesos, medidas com bioimpedância, diário e histórico de troca.
 
