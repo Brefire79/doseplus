@@ -14,7 +14,26 @@ Formato: épico de hardening executado em lotes (ver [PRD](PRD_HARDENING_DOSECHE
 - `toast()` aceita uma duração opcional e não é mais escondido pelo timer de um toast anterior.
 
 ### Dados
-- Sem mudança de schema (continua 5) e sem migração destrutiva. `migrate()` passa a chamar `ensureAppIds()`, que dá um `id` **determinístico** (`lg<i>-<data><hora>`) só aos registros legados que não têm `id` (v1/v2) ou que têm `id` duplicado. Nenhum outro campo é alterado.
+- Sem mudança de schema (continua 5) e sem migração destrutiva. `migrate()` passa a chamar `ensureAppIds()`, que dá um `id` **determinístico** (`lg<i>-<data><hora>`) **só** aos registros que não têm `id` (`undefined`/`null`/`''`, caso dos legados v1/v2). Ids existentes nunca são reescritos, nem os numéricos (vindos de importação) nem os duplicados. Nenhum outro campo é alterado.
+- Ids numéricos são comparados como texto, então podem ser editados e excluídos. Em ids duplicados, editar e excluir ficam bloqueados com aviso, para o app não alterar a dose errada.
+
+### Service Worker
+- A limpeza na ativação do `sw.js` passou a apagar só caches antigos do próprio app (`k.indexOf('dosecheck-') === 0 && k !== CACHE`). Antes apagava qualquer cache da origem. "Forçar atualização" já se limitava a `dosecheck-`.
+
+### Preservação de dados (auditoria antes do deploy, 2026-11-28)
+Feita com dados reais de navegador (IndexedDB + localStorage), trocando os arquivos servidos entre a v2.6.1 (`55ecbda`) e a v2.7.0 na mesma origem. O backup de teste tinha 7 doses: 3 sem `id`, 1 com `id` numérico, 2 com `id` duplicado, 1 de outro medicamento, campo desconhecido (`extra`), notas com `<b>` e `&`, além de pesos, medidas com bioimpedância, diário e histórico de troca.
+
+| Item | Verificação | Resultado |
+|---|---|---|
+| 1 | `ensureAppIds`: idempotente, determinística, só adiciona `id`, roda só depois do desbloqueio (em `unlock()`, depois de `Sec.decrypt`; com blob cifrado, `loadState`/`Store.load`/`reconcile` não migram) | ✅ (depois da correção que deixou de reescrever ids numéricos/duplicados) |
+| 2 | `sw.js` e "Forçar atualização" só apagam caches `dosecheck-`; nenhum dos dois toca IndexedDB/localStorage | ✅ (depois da correção do `sw.js`) |
+| 3 | Chaves inalteradas: IndexedDB `glp_monitor` / store `state` / chave `current`; localStorage `glp_monitor_v3`; PIN em `glp_monitor_sec` | ✅ (o diff contra `55ecbda` não altera nenhuma dessas linhas) |
+| 4a | Atualização 2.6.1 → 2.7.0 **sem PIN**: estado, localStorage e IndexedDB (depois de gravar) comparados campo a campo com a base da 2.6.1 | ✅ 7/7 doses e todos os campos idênticos; só os 3 registros sem id ganharam `id`; ids numérico e duplicados intactos; histórico com 7 itens; relatório renderiza |
+| 4b | Atualização 2.6.1 → 2.7.0 **com PIN/AES** | ✅ antes do desbloqueio, nada é migrado (estado vazio, blob intocado); depois do desbloqueio, diferença zero contra a base; dados recifrados no localStorage e no IndexedDB, sem texto claro |
+| 5a | Rollback: dados gravados pela 2.7.0 (edição com `updatedAt`, exclusão, ids gerados) abertos na 2.6.1 **sem PIN** | ✅ estado idêntico byte a byte; Painel, Doses, Relatório, Peso, Medidas e Backup renderizam sem erro; adesão calculada |
+| 5b | Rollback **com PIN/AES** | ✅ desbloqueio ok, estado idêntico, sem erros de JS; ao gravar de novo na 2.6.1, `updatedAt` e ids se mantêm |
+
+Erros no console durante o teste: só os do ambiente (registro de SW indisponível no navegador embutido e aviso de `frame-ancestors` via `<meta>`, que já existia). Nenhum vem do app.
 
 ### Segurança (XSS)
 - `a.dose` agora passa por `esc()` em `timelineApp()`, no herói do Painel e no relatório SOAP ("Posologia atual" / "Dose atual").
