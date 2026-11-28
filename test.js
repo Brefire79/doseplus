@@ -304,6 +304,39 @@ async function main() {
       eq(r1.apps[2].id, 'keep'); eq(JSON.stringify(r1.apps.map(a => a.id)), JSON.stringify(r2.apps.map(a => a.id)));
       eq(r1.apps[0].dose, '5'); eq(r1.apps[0].local, 'abdomen');
     });
+    await test('ids existentes nunca são reescritos (numérico e duplicado preservados)', () => {
+      const fx = { _v: 5, cfg: { drugId: 'mounjaro' }, apps: [
+        { date: '2024-01-01', time: '08:00', dose: '5', local: 'abdomen' },
+        { id: 'abc', date: '2024-01-08', time: '08:00', dose: '5', local: 'coxa' },
+        { id: 1704700800000, date: '2024-01-15', time: '08:00', dose: '5', local: 'coxa' },
+        { id: 'abc', date: '2024-01-22', time: '08:00', dose: '7.5', local: 'coxa' },
+        { id: 'lg4-202401290800', date: '2024-01-01', time: '08:00', dose: '5', local: 'coxa' },
+        { date: '2024-01-01', time: '08:00', dose: '5', local: 'abdomen' },
+      ], pesos: [], medidas: [], quizes: [], medHistory: [], applicationPauses: [] };
+      const before = JSON.parse(JSON.stringify(fx.apps));
+      const r = app.migrate(JSON.parse(JSON.stringify(fx)), 5);
+      eq(r.apps[1].id, 'abc'); eq(r.apps[2].id, 1704700800000); eq(r.apps[3].id, 'abc'); eq(r.apps[4].id, 'lg4-202401290800');
+      ok(r.apps[0].id && r.apps[5].id && r.apps[0].id !== r.apps[5].id, 'só os sem id ganham id, únicos');
+      r.apps.forEach((a, i) => { const b = before[i]; Object.keys(b).forEach(k => { if (k !== 'id') eq(JSON.stringify(a[k]), JSON.stringify(b[k]), `campo ${k} do registro ${i}`); }); if (b.id !== undefined) eq(a.id, b.id); });
+      eq(JSON.stringify(app.migrate(JSON.parse(JSON.stringify(r)), 5)), JSON.stringify(r), 'idempotente');
+    });
+    await test('id numérico pode ser editado/excluído; duplicado é bloqueado', () => {
+      app.state = app.defaultState();
+      app.state.apps.push(
+        { id: 1704700800000, drugId: 'mounjaro', date: iso(14), time: '08:00', dose: '5', local: 'Coxa esq.' },
+        { id: 'dup', drugId: 'mounjaro', date: iso(7), time: '08:00', dose: '5', local: 'Coxa dir.' },
+        { id: 'dup', drugId: 'mounjaro', date: iso(1), time: '08:00', dose: '7.5', local: 'Coxa dir.' },
+      );
+      const u = app.updateApp('1704700800000', { date: iso(14), time: '09:00', dose: '5', local: 'Coxa esq.' });
+      ok(u.ok, u.error); eq(app.state.apps[0].id, 1704700800000, 'id numérico mantido'); eq(app.state.apps[0].time, '09:00');
+      const snap = JSON.stringify(app.state.apps.slice(1));
+      ok(!app.updateApp('dup', { date: iso(2), time: '08:00', dose: '5', local: 'Coxa dir.' }).ok);
+      ok(!app.deleteApp('dup').ok);
+      eq(JSON.stringify(app.state.apps.slice(1)), snap, 'duplicados intactos');
+      ok(app.timelineApp(app.state.apps[1]).includes('aria-disabled="true"'), 'botões desabilitados no duplicado');
+      const d = app.deleteApp('1704700800000'); ok(d.ok);
+      ok(app.restoreApp(d.removed, d.index).ok); eq(app.state.apps[0].id, 1704700800000);
+    });
     await test('dose/local/notes maliciosos são escapados na lista (XSS)', () => {
       const payload = '<img src=x onerror=alert(1)>';
       const html = app.timelineApp({ id: '"><svg onload=1>', drugId: 'mounjaro', date: iso(1), time: '08:00', dose: payload, local: payload, notes: payload, jejum: 'nao' });

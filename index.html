@@ -2512,10 +2512,10 @@ function timelineApp(a){
     <div class="ti-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/></svg></div>
     <div class="ti-main"><div class="ti-title">${dd.nome} · ${esc(a.local)}</div><div class="ti-sub">${a.jejum==='sim'?'✅ Em jejum · ':'Sem jejum · '}${esc(a.time)}${a.notes?' · '+esc(a.notes.slice(0,40)):''}</div></div>
     <div class="ti-right"><div class="ti-date">${fmtDate(a.date)}</div><div class="ti-dose">${esc(a.dose)} ${dd.unidade}</div></div>
-    ${a.id?`<div class="ti-actions">
-      <button type="button" class="ti-act" data-app-action="edit" data-app-id="${esc(a.id)}"${isReadOnly()?' aria-disabled="true"':''} aria-label="Editar aplicação de ${fmtDate(a.date)}">Editar</button>
-      <button type="button" class="ti-act danger" data-app-action="delete" data-app-id="${esc(a.id)}"${isReadOnly()?' aria-disabled="true"':''} aria-label="Excluir aplicação de ${fmtDate(a.date)}">Excluir</button>
-    </div>`:''}
+    ${hasAppId(a)?(()=>{const off=isReadOnly()||isDuplicateAppId(a.id)?' aria-disabled="true"':'';const id=esc(String(a.id));return `<div class="ti-actions">
+      <button type="button" class="ti-act" data-app-action="edit" data-app-id="${id}"${off} aria-label="Editar aplicação de ${fmtDate(a.date)}">Editar</button>
+      <button type="button" class="ti-act danger" data-app-action="delete" data-app-id="${id}"${off} aria-label="Excluir aplicação de ${fmtDate(a.date)}">Excluir</button>
+    </div>`})():''}
   </div>`;
 }
 
@@ -2759,20 +2759,26 @@ function saveApp(){
 const READONLY_EDIT_MSG='Modo somente-leitura: não é possível editar nem excluir aplicações. Exporte um backup em Backup.';
 const APP_LOCAIS=['Abdome esq.','Abdome dir.','Coxa esq.','Coxa dir.','Braço esq.','Braço dir.','Glúteo esq.','Glúteo dir.'];
 
-/* Garante id em registros legados (v1/v2 não tinham). Não remove nem altera nada além disso. */
+/* Só ADICIONA id a registros legados que não têm (v1/v2). Nunca reescreve um id
+   existente — nem numérico, nem duplicado. Determinístico: o mesmo registro recebe
+   o mesmo id no localStorage e no IndexedDB. */
+function hasAppId(a){ return !!a && a.id!==undefined && a.id!==null && a.id!==''; }
 function ensureAppIds(d){
   if(!d||!Array.isArray(d.apps))return d;
-  const seen=new Set();
+  const used=new Set(d.apps.filter(hasAppId).map(a=>String(a.id)));
   d.apps.forEach((a,i)=>{
-    if(!a||typeof a!=='object')return;
-    // determinístico: o mesmo registro legado recebe o mesmo id no localStorage e no IndexedDB
-    if(!a.id||typeof a.id!=='string'||seen.has(a.id)) a.id='lg'+i+'-'+String(a.date||'').replace(/\W/g,'')+String(a.time||'').replace(/\W/g,'');
-    seen.add(a.id);
+    if(!a||typeof a!=='object'||hasAppId(a))return;
+    let id='lg'+i+'-'+String(a.date||'').replace(/\W/g,'')+String(a.time||'').replace(/\W/g,'');
+    while(used.has(id)) id+='x'; // colisão improvável com id existente: nunca sobrescreve
+    a.id=id; used.add(id);
   });
   return d;
 }
 
-function findAppIndex(id){ return (state.apps||[]).findIndex(a=>a&&a.id===id); }
+/* ids podem ser numéricos (importações): compara como texto */
+function findAppIndex(id){ return (state.apps||[]).findIndex(a=>hasAppId(a)&&String(a.id)===String(id)); }
+function isDuplicateAppId(id){ let n=0; (state.apps||[]).forEach(a=>{ if(hasAppId(a)&&String(a.id)===String(id)) n++; }); return n>1; }
+const DUPLICATE_APP_MSG='Este registro tem identificador duplicado; edite ou exclua via backup para não alterar a dose errada.';
 
 function validateAppFields(f,drugDef){
   f=f||{};
@@ -2791,6 +2797,7 @@ function updateApp(id,fields){
   if(isReadOnly()) return {ok:false,error:READONLY_EDIT_MSG};
   const i=findAppIndex(id);
   if(i<0) return {ok:false,error:'Aplicação não encontrada'};
+  if(isDuplicateAppId(id)) return {ok:false,error:DUPLICATE_APP_MSG};
   const cur=state.apps[i];
   const v=validateAppFields(fields,DRUGS[cur.drugId]||drug());
   if(!v.ok) return v;
@@ -2802,13 +2809,14 @@ function deleteApp(id){
   if(isReadOnly()) return {ok:false,error:READONLY_EDIT_MSG};
   const i=findAppIndex(id);
   if(i<0) return {ok:false,error:'Aplicação não encontrada'};
+  if(isDuplicateAppId(id)) return {ok:false,error:DUPLICATE_APP_MSG};
   const removed=state.apps.splice(i,1)[0];
   return {ok:true,removed,index:i};
 }
 
 function restoreApp(snapshot,index){
   if(isReadOnly()) return {ok:false,error:READONLY_EDIT_MSG};
-  if(!snapshot||!snapshot.id) return {ok:false,error:'Nada para restaurar'};
+  if(!hasAppId(snapshot)) return {ok:false,error:'Nada para restaurar'};
   if(findAppIndex(snapshot.id)>=0) return {ok:false,error:'Aplicação já existe'};
   const at=Math.max(0,Math.min(Number(index)||0,state.apps.length));
   state.apps.splice(at,0,snapshot);
@@ -2848,6 +2856,7 @@ function openDoseEdit(id){
   if(isReadOnly()){toast(READONLY_EDIT_MSG,4000);return}
   const a=(state.apps||[])[findAppIndex(id)];
   if(!a){toast('Aplicação não encontrada');return}
+  if(isDuplicateAppId(id)){toast(DUPLICATE_APP_MSG,4500);return}
   _editingAppId=id;_dxReturnFocus=document.activeElement;
   const dd=DRUGS[a.drugId]||drug();
   document.getElementById('dx-date').value=a.date||'';
@@ -2899,6 +2908,7 @@ function openDoseDelete(id){
   if(isReadOnly()){toast(READONLY_EDIT_MSG,4000);return}
   const a=(state.apps||[])[findAppIndex(id)];
   if(!a){toast('Aplicação não encontrada');return}
+  if(isDuplicateAppId(id)){toast(DUPLICATE_APP_MSG,4500);return}
   _deletingAppId=id;
   if(!_dxReturnFocus)_dxReturnFocus=document.activeElement;
   const dd=DRUGS[a.drugId]||drug();
