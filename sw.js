@@ -1,4 +1,4 @@
-const CACHE = 'dosecheck-v2.7.0';
+const CACHE = 'dosecheck-v2.8.0';
 const ASSETS = ['./','./index.html','./manifest.json','./icon-192.png','./icon-512.png','./icon-maskable-512.png',
   './apple-touch-icon.png','./favicon-32.png','./favicon-16.png','./favicon.ico'];
 // Hosts de CDN elegíveis a stale-while-revalidate (cache-first + revalidação em background)

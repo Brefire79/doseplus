@@ -391,6 +391,12 @@ input:checked+.toggle-slider::before{transform:translateX(20px)}
 .dx-seg button.active{background:#636366;color:#fff;font-weight:600}
 .dx-danger{width:100%;min-height:46px;background:#2C2C2E;color:#FF453A;border:none;border-radius:12px;font-size:15px;font-family:inherit;cursor:pointer;margin-top:6px}
 .dx-error{color:#FF453A;font-size:13px;min-height:18px;margin:4px 4px 0}
+/* v2.8.0: aviso discreto da dose digitada */
+.dose-hint{font-size:12px;color:var(--tg-slate);margin-top:6px}
+.dose-hint:empty,.dx-hint:empty{display:none}
+.dose-hint.warn{color:var(--tg-amber);font-weight:600}
+.dx-hint{font-size:12px;color:#8E8E93;margin:-4px 4px 10px}
+.dx-hint.warn{color:#FF9F0A;font-weight:600}
 .dx-alert{background:rgba(44,44,46,.97);color:#F5F5F7;width:100%;max-width:290px;border-radius:14px;text-align:center;overflow:hidden;animation:fadeIn .2s}
 .dx-alert h3{font-size:17px;font-weight:600;margin:18px 16px 4px}
 .dx-alert p{font-size:13px;color:#C7C7CC;margin:0 16px 18px;line-height:1.4}
@@ -704,8 +710,9 @@ input:checked+.toggle-slider::before{transform:translateX(20px)}
     <div class="dx-label">Dose (<span id="dx-unit">mg</span>)</div>
     <div class="dx-chips" id="dx-chips"></div>
     <div class="dx-group">
-      <label class="dx-row"><span>Dose</span><input type="number" step="0.01" min="0" inputmode="decimal" id="dx-dose"/></label>
+      <label class="dx-row"><span>Dose</span><input type="text" inputmode="decimal" autocomplete="off" maxlength="10" placeholder="ex.: 3,75" aria-describedby="dx-dose-hint" id="dx-dose"/></label>
     </div>
+    <div class="dx-hint" id="dx-dose-hint" aria-live="polite"></div>
     <div class="dx-group">
       <label class="dx-row"><span>Local</span><select id="dx-local"></select></label>
       <div class="dx-row"><span>Em jejum</span><div class="dx-seg" id="dx-jejum"><button type="button" data-v="sim">Sim</button><button type="button" data-v="nao">Não</button></div></div>
@@ -724,6 +731,18 @@ input:checked+.toggle-slider::before{transform:translateX(20px)}
     <div class="dx-alert-actions">
       <button type="button" data-dx="cancel-del">Cancelar</button>
       <button type="button" class="dx-destructive" data-dx="confirm-del">Excluir</button>
+    </div>
+  </div>
+</div>
+
+<!-- v2.8.0: confirmação de dose acima da máxima do medicamento (texto via textContent) -->
+<div class="dx-overlay dx-center" id="dose-high-overlay" role="alertdialog" aria-modal="true" aria-labelledby="dose-high-title" aria-describedby="dose-high-text">
+  <div class="dx-alert">
+    <h3 id="dose-high-title">Dose acima da máxima</h3>
+    <p id="dose-high-text"></p>
+    <div class="dx-alert-actions">
+      <button type="button" data-dx="cancel-high">Revisar</button>
+      <button type="button" class="dx-destructive" data-dx="confirm-high">Gravar mesmo assim</button>
     </div>
   </div>
 </div>
@@ -812,7 +831,8 @@ input:checked+.toggle-slider::before{transform:translateX(20px)}
         <div class="field">
           <label id="dose-label">Dosagem</label>
           <div class="chip-group" id="dose-chips"></div>
-          <input type="number" step="0.01" id="app-dose-custom" placeholder="ou digite (mg)" style="margin-top:10px"/>
+          <input type="text" inputmode="decimal" autocomplete="off" maxlength="10" id="app-dose-custom" placeholder="ou digite, ex.: 3,75" aria-describedby="app-dose-hint" style="margin-top:10px"/>
+          <div class="dose-hint" id="app-dose-hint" aria-live="polite"></div>
         </div>
         <div class="field">
           <label>Local da aplicação</label>
@@ -1524,7 +1544,7 @@ const DRUGS_ORDER = ['saxenda','victoza','ozempic','wegovy','trulicity','mounjar
    • Relatório SOAP multi-fase com comparativo
    Backward compatible: dados de instalações 1.x/2.0 migrados automaticamente.
 */
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 let _justSaved = false;
 
 /* ================== STATE ================== */
@@ -2705,8 +2725,10 @@ function buildDoseChips(){
   wrap.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{
     wrap.querySelectorAll('.chip').forEach(x=>x.classList.remove('active'));
     b.classList.add('active');
-    document.getElementById('app-dose-custom').value = b.dataset.dose;
+    document.getElementById('app-dose-custom').value = formatDoseInput(b.dataset.dose);
+    renderDoseHint('app-dose-custom','app-dose-hint',drug());
   }));
+  renderDoseHint('app-dose-custom','app-dose-hint',d);
 }
 
 function prefillNewApp(){
@@ -2723,22 +2745,24 @@ function prefillNewApp(){
 document.querySelectorAll('#body-picker .body-btn').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('#body-picker .body-btn').forEach(x=>x.classList.remove('active'));b.classList.add('active')}));
 document.querySelectorAll('#fasting-seg button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('#fasting-seg button').forEach(x=>x.classList.remove('active'));b.classList.add('active')}));
 
-function saveApp(){
+function saveApp(confirmAboveMax){
   if(applicationsArePaused()){toast('Retome as aplicações antes de registrar uma nova dose');renderNewAppPauseState();return}
   if(isReadOnly()){toast(READONLY_EDIT_MSG,4000);return}
   const doseChip=document.querySelector('#dose-chips .chip.active');
   const doseCustom=document.getElementById('app-dose-custom').value;
-  const v=validateAppFields({
+  const res=addApp({
     date:document.getElementById('app-date').value,
     time:document.getElementById('app-time').value,
     dose:doseCustom||(doseChip?doseChip.dataset.dose:''),
     local:document.querySelector('#body-picker .body-btn.active')?.dataset.local||'',
     jejum:document.querySelector('#fasting-seg button.active')?.dataset.v||'nao',
     notes:document.getElementById('app-notes').value
-  },drug());
-  if(!v.ok){toast(v.error);return}
-  const rec={id:uid(),drugId:state.cfg.drugId,...v.value,createdAt:new Date().toISOString()};
-  state.apps.push(rec);
+  },{confirmAboveMax:confirmAboveMax===true});
+  if(!res.ok){
+    if(res.code==='above_max'){openHighDoseConfirm(drug(),res.doseNum,()=>saveApp(true));return}
+    toast(res.error);return
+  }
+  const rec=res.app;
   persist();
   // v2.7.0: "Desfazer" logo após marcar — remove o registro recém-criado (dose volta a pendente)
   toastAction('Aplicação registrada ✨',()=>{
@@ -2749,6 +2773,7 @@ function saveApp(){
   document.getElementById('app-notes').value='';
   document.querySelectorAll('#dose-chips .chip, #body-picker .body-btn').forEach(x=>x.classList.remove('active'));
   document.getElementById('app-dose-custom').value='';
+  renderDoseHint('app-dose-custom','app-dose-hint',drug());
   showView('dashboard');
 }
 
@@ -2780,26 +2805,67 @@ function findAppIndex(id){ return (state.apps||[]).findIndex(a=>hasAppId(a)&&Str
 function isDuplicateAppId(id){ let n=0; (state.apps||[]).forEach(a=>{ if(hasAppId(a)&&String(a.id)===String(id)) n++; }); return n>1; }
 const DUPLICATE_APP_MSG='Este registro tem identificador duplicado; edite ou exclua via backup para não alterar a dose errada.';
 
-function validateAppFields(f,drugDef){
+/* v2.8.0: dose digitável — aceita vírgula ou ponto; rejeita 0, negativo, vazio, texto e notação 1e3. */
+function parseDoseInput(raw){
+  const s=String(raw==null?'':raw).trim();
+  if(!/^(\d+([.,]\d+)?|[.,]\d+)$/.test(s)) return NaN;
+  const n=parseFloat(s.replace(',','.'));
+  return (isFinite(n)&&n>0)?n:NaN;
+}
+function doseScaleStatus(n,drugDef){
+  if(!(n>0)) return 'invalid';
+  if(drugDef&&drugDef.dose_maxima&&n>drugDef.dose_maxima) return 'above_max';
+  const e=(drugDef&&drugDef.escala)||[];
+  return e.some(v=>Math.abs(v-n)<1e-9)?'in_scale':'off_scale';
+}
+function formatDoseInput(v){ return String(v==null?'':v).replace('.',','); }
+/* Aviso abaixo do campo (textContent; nunca bloqueia a gravação). */
+function renderDoseHint(inputId,hintId,drugDef){
+  const inp=document.getElementById(inputId), h=document.getElementById(hintId);
+  if(!inp||!h) return;
+  const raw=String(inp.value||'').trim();
+  let msg='', warn=false;
+  if(raw){
+    const n=parseDoseInput(raw), st=doseScaleStatus(n,drugDef);
+    if(st==='invalid'){ msg='Use um número maior que zero, ex.: 3,75'; warn=true; }
+    else if(st==='above_max'){ msg=`Acima da dose máxima cadastrada (${formatDoseInput(drugDef.dose_maxima)} ${drugDef.unidade}) — será pedida confirmação`; warn=true; }
+    else if(st==='off_scale'){ msg='Dose fora da escala padrão'; }
+  }
+  h.textContent=msg; h.classList.toggle('warn',warn);
+}
+
+function validateAppFields(f,drugDef,opts){
   f=f||{};
   const date=String(f.date||''), time=String(f.time||''), local=String(f.local||'');
   const rawDose=String(f.dose==null?'':f.dose).trim();
   if(!date||!time||!rawDose||!local) return {ok:false,error:'Preencha data, hora, dose e local'};
   if(!isValidISODate(date)) return {ok:false,error:'Data inválida'};
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return {ok:false,error:'Hora inválida'};
-  const doseNum=parseFloat(rawDose.replace(',','.'));
-  const doseMax=(drugDef&&drugDef.dose_maxima)?drugDef.dose_maxima*2:Infinity;
-  if(!(doseNum>0)||doseNum>doseMax) return {ok:false,error:'Dose fora da faixa plausível'};
+  const doseNum=parseDoseInput(rawDose);
+  if(!(doseNum>0)) return {ok:false,error:'Dose inválida: informe um número maior que zero (ex.: 3,75)'};
+  // acima da máxima do medicamento: só grava com confirmação explícita (substitui o antigo bloqueio de 2×)
+  if(drugDef&&drugDef.dose_maxima&&doseNum>drugDef.dose_maxima&&!(opts&&opts.confirmAboveMax))
+    return {ok:false,code:'above_max',doseNum,error:`Dose acima da máxima cadastrada para ${drugDef.nome} (${drugDef.dose_maxima} ${drugDef.unidade})`};
   return {ok:true,value:{date,time,dose:String(doseNum),local:clampStr(local,60),jejum:f.jejum==='sim'?'sim':'nao',notes:clampStr(f.notes||'',500)}};
 }
 
-function updateApp(id,fields){
+function addApp(fields,opts){
+  if(isReadOnly()) return {ok:false,error:READONLY_EDIT_MSG};
+  if(applicationsArePaused()) return {ok:false,error:'Retome as aplicações antes de registrar uma nova dose'};
+  const v=validateAppFields(fields,drug(),opts);
+  if(!v.ok) return v;
+  const rec={id:uid(),drugId:state.cfg.drugId,...v.value,createdAt:new Date().toISOString()};
+  state.apps.push(rec);
+  return {ok:true,app:rec};
+}
+
+function updateApp(id,fields,opts){
   if(isReadOnly()) return {ok:false,error:READONLY_EDIT_MSG};
   const i=findAppIndex(id);
   if(i<0) return {ok:false,error:'Aplicação não encontrada'};
   if(isDuplicateAppId(id)) return {ok:false,error:DUPLICATE_APP_MSG};
   const cur=state.apps[i];
-  const v=validateAppFields(fields,DRUGS[cur.drugId]||drug());
+  const v=validateAppFields(fields,DRUGS[cur.drugId]||drug(),opts);
   if(!v.ok) return v;
   state.apps[i]={...cur,...v.value,updatedAt:new Date().toISOString()};
   return {ok:true,app:state.apps[i]};
@@ -2850,7 +2916,21 @@ function hideToastAction(){
   const t=document.getElementById('toast-action');if(t)t.classList.remove('show');
 }
 
-let _editingAppId=null,_deletingAppId=null,_dxReturnFocus=null;
+let _editingAppId=null,_deletingAppId=null,_dxReturnFocus=null,_editingDrugDef=null,_highDoseConfirm=null;
+
+/* v2.8.0: confirmação explícita para dose acima da máxima do medicamento (sem conselho clínico). */
+function openHighDoseConfirm(drugDef,doseNum,onConfirm){
+  _highDoseConfirm=onConfirm;
+  const u=(drugDef&&drugDef.unidade)||'mg';
+  document.getElementById('dose-high-text').textContent=
+    `${formatDoseInput(doseNum)} ${u} é maior que a dose máxima cadastrada para ${drugDef?drugDef.nome:'este medicamento'} (${formatDoseInput(drugDef&&drugDef.dose_maxima)} ${u}). Confira o valor antes de gravar.`;
+  document.getElementById('dose-high-overlay').classList.add('open');
+  setTimeout(()=>{const b=document.querySelector('#dose-high-overlay [data-dx="cancel-high"]');if(b)b.focus({preventScroll:true})},50);
+}
+function closeHighDoseConfirm(){
+  document.getElementById('dose-high-overlay').classList.remove('open');
+  _highDoseConfirm=null;
+}
 
 function openDoseEdit(id){
   if(isReadOnly()){toast(READONLY_EDIT_MSG,4000);return}
@@ -2861,7 +2941,8 @@ function openDoseEdit(id){
   const dd=DRUGS[a.drugId]||drug();
   document.getElementById('dx-date').value=a.date||'';
   document.getElementById('dx-time').value=a.time||'';
-  document.getElementById('dx-dose').value=a.dose!=null?String(a.dose):'';
+  document.getElementById('dx-dose').value=a.dose!=null?formatDoseInput(a.dose):'';
+  _editingDrugDef=dd;
   document.getElementById('dx-unit').textContent=dd.unidade||'mg';
   document.getElementById('dx-notes').value=a.notes||'';
   document.getElementById('dx-error').textContent='';
@@ -2880,6 +2961,7 @@ function openDoseEdit(id){
   locais.forEach(l=>{const o=document.createElement('option');o.value=l;o.textContent=l;sel.appendChild(o)});
   sel.value=a.local||APP_LOCAIS[0];
   document.querySelectorAll('#dx-jejum button').forEach(b=>b.classList.toggle('active',b.dataset.v===(a.jejum==='sim'?'sim':'nao')));
+  renderDoseHint('dx-dose','dx-dose-hint',dd);
   document.getElementById('dose-edit-overlay').classList.add('open');
   setTimeout(()=>{const f=document.getElementById('dx-date');if(f)f.focus({preventScroll:true})},50);
 }
@@ -2890,7 +2972,7 @@ function closeDoseEdit(){
   if(_dxReturnFocus&&_dxReturnFocus.focus&&document.body.contains(_dxReturnFocus))_dxReturnFocus.focus();
 }
 
-function saveDoseEdit(){
+function saveDoseEdit(confirmAboveMax){
   if(!_editingAppId)return;
   const r=updateApp(_editingAppId,{
     date:document.getElementById('dx-date').value,
@@ -2899,8 +2981,11 @@ function saveDoseEdit(){
     local:document.getElementById('dx-local').value,
     jejum:document.querySelector('#dx-jejum button.active')?.dataset.v||'nao',
     notes:document.getElementById('dx-notes').value
-  });
-  if(!r.ok){document.getElementById('dx-error').textContent=r.error;return}
+  },{confirmAboveMax:confirmAboveMax===true});
+  if(!r.ok){
+    if(r.code==='above_max'){openHighDoseConfirm(_editingDrugDef||drug(),r.doseNum,()=>saveDoseEdit(true));return}
+    document.getElementById('dx-error').textContent=r.error;return
+  }
   persist();closeDoseEdit();refreshAfterAppChange();toast('Aplicação atualizada');
 }
 
@@ -2958,22 +3043,28 @@ function confirmDoseDelete(){
       else if(k==='delete'&&_editingAppId)openDoseDelete(_editingAppId);
       else if(k==='cancel-del')closeDoseDelete();
       else if(k==='confirm-del')confirmDoseDelete();
+      else if(k==='cancel-high')closeHighDoseConfirm();
+      else if(k==='confirm-high'){const fn=_highDoseConfirm;closeHighDoseConfirm();if(fn)fn();}
       return;
     }
     if(t.id==='dose-edit-overlay')closeDoseEdit();
     else if(t.id==='dose-confirm-overlay')closeDoseDelete();
+    else if(t.id==='dose-high-overlay')closeHighDoseConfirm();
     else if(t.id==='toast-action-btn'){const fn=_undoFn;hideToastAction();if(fn)fn();}
     const chip=t.closest('#dx-chips button');
-    if(chip){document.querySelectorAll('#dx-chips button').forEach(x=>x.classList.toggle('active',x===chip));document.getElementById('dx-dose').value=chip.dataset.dose;}
+    if(chip){document.querySelectorAll('#dx-chips button').forEach(x=>x.classList.toggle('active',x===chip));document.getElementById('dx-dose').value=formatDoseInput(chip.dataset.dose);renderDoseHint('dx-dose','dx-dose-hint',_editingDrugDef||drug());}
     const seg=t.closest('#dx-jejum button');
     if(seg)document.querySelectorAll('#dx-jejum button').forEach(x=>x.classList.toggle('active',x===seg));
   });
   document.addEventListener('input',e=>{
-    if(e.target&&e.target.id==='dx-dose'){const v=parseFloat(e.target.value);document.querySelectorAll('#dx-chips button').forEach(x=>x.classList.toggle('active',parseFloat(x.dataset.dose)===v));}
+    // v2.8.0: digitar a dose desmarca a chip e atualiza o aviso
+    if(e.target&&e.target.id==='dx-dose'){document.querySelectorAll('#dx-chips button').forEach(x=>x.classList.remove('active'));renderDoseHint('dx-dose','dx-dose-hint',_editingDrugDef||drug());}
+    else if(e.target&&e.target.id==='app-dose-custom'){document.querySelectorAll('#dose-chips .chip').forEach(x=>x.classList.remove('active'));renderDoseHint('app-dose-custom','app-dose-hint',drug());}
   });
   document.addEventListener('keydown',e=>{
     if(e.key!=='Escape')return;
-    if(document.getElementById('dose-confirm-overlay')?.classList.contains('open'))closeDoseDelete();
+    if(document.getElementById('dose-high-overlay')?.classList.contains('open'))closeHighDoseConfirm();
+    else if(document.getElementById('dose-confirm-overlay')?.classList.contains('open'))closeDoseDelete();
     else if(document.getElementById('dose-edit-overlay')?.classList.contains('open'))closeDoseEdit();
   });
 })();
@@ -3382,26 +3473,30 @@ function analyzeCase(){
   }
 
   // RECOMENDAÇÃO DE DOSE — adaptada por droga
-  const idx=d.escala.indexOf(dAtual);
+  // v2.8.0: dose fora da escala (ex.: 3,75 mg) é posicionada entre os degraus.
+  // Para doses da escala, degrauAcima/degrauAbaixo equivalem ao antigo escala[idx+1]/escala[idx-1]
+  // (escala crescente e dose_maxima = último degrau em todo o DRUGS) — comportamento idêntico.
+  const degrauAcima=d.escala.find(v=>v>dAtual);
+  const degrauAbaixo=[...d.escala].reverse().find(v=>v<dAtual);
   const minSemEscalada = Math.round(d.escalada_intervalo_dias/7);
   let rec=null;
   if(d.experimental){
     rec={acao:'cautela',texto:`**${d.nome}** ainda é experimental/em estudo — não possui aprovação regulatória plena. Qualquer ajuste é exclusivamente sob protocolo de pesquisa clínica conduzido pelo investigador responsável.`};
   } else if(r.efeitos&&r.efeitos.media>=4){
-    rec={acao:'manter_ou_reduzir',texto:`Efeitos colaterais intensos (média ${r.efeitos.media}/5 nos últimos 30 dias). Sugere-se **manutenção da dose atual (${dAtual}${d.unidade} de ${d.nome})** até estabilização sintomática ou, se persistentes, **redução para ${idx>0?d.escala[idx-1]:dAtual}${d.unidade}**.`};
+    rec={acao:'manter_ou_reduzir',texto:`Efeitos colaterais intensos (média ${r.efeitos.media}/5 nos últimos 30 dias). Sugere-se **manutenção da dose atual (${dAtual}${d.unidade} de ${d.nome})** até estabilização sintomática ou, se persistentes, **redução para ${degrauAbaixo!=null?degrauAbaixo:dAtual}${d.unidade}**.`};
   } else if(r.sarcopenia&&r.sarcopenia.risco==='Elevado'){
     rec={acao:'manter',texto:`Risco elevado de perda de massa magra (${r.sarcopenia.pctPerdaMagra}% da perda total). Sugere-se **manter dose atual (${dAtual}${d.unidade})**, reforçar ingestão proteica (≥1,2–1,6 g/kg/dia) e treino resistido antes de considerar escalada.`};
   } else if(r.plateau&&r.plateau.isPlateau&&semTrat>=minSemEscalada*2){
-    if(dAtual<d.dose_maxima&&idx>=0){
-      const prox=d.escala[idx+1];
+    if(degrauAcima!=null){
+      const prox=degrauAcima;
       rec={acao:'escalar',texto:`Platô terapêutico (variação ${r.plateau.variacao}% em ${r.plateau.periodo} dias). Em bula de ${d.nome}, escalada para **${prox}${d.unidade}** pode ser considerada pelo médico após intervalo mínimo de ${minSemEscalada} semana(s) na dose atual, se tolerância adequada.`};
     } else {
       rec={acao:'reavaliar',texto:`Platô em dose máxima (${d.dose_maxima}${d.unidade} de ${d.nome}) após ${semTrat} semanas com perda total de ${pctTotal.toFixed(1)}%. Literatura (${d.evidence}) sugere resposta esperada de ${d.perda_esperada_pct.longo}% em médio-longo prazo. Reavaliar adesão, composição da dieta, atividade física e considerar revisão da estratégia com o médico.`};
     }
   } else if(r.responder&&r.responder.status==='Non-responder'&&semTrat>=16){
     rec={acao:'reavaliar',texto:`Perda <5% após ${semTrat} semanas (abaixo do critério Endocrine Society/AACE). Para ${d.nome}, a perda média esperada em ~12sem é ~${d.perda_esperada_pct.curto}%. Discutir com médico assistente: adesão, escalada, ou troca de estratégia.`};
-  } else if(semTrat>=minSemEscalada&&idx>=0&&idx<d.escala.length-1&&(!r.efeitos||r.efeitos.media<=2)){
-    const prox=d.escala[idx+1];
+  } else if(semTrat>=minSemEscalada&&degrauAcima!=null&&(!r.efeitos||r.efeitos.media<=2)){
+    const prox=degrauAcima;
     rec={acao:'considerar_escalar',texto:`Tolerância adequada na dose ${dAtual}${d.unidade} de ${d.nome} há ${semTrat}sem. Escalada para **${prox}${d.unidade}** pode ser apropriada a critério médico, respeitando intervalo mínimo de ${minSemEscalada} semana(s) entre degraus.`};
   } else {
     rec={acao:'manter',texto:`Dose atual (${dAtual}${d.unidade} de ${d.nome}) adequada ao momento do tratamento. Manter e reavaliar em próxima consulta.`};

@@ -355,6 +355,89 @@ async function main() {
     });
   } else todo('v2.7.0 — updateApp/deleteApp/restoreApp');
 
+  section('v2.8.0 · dose digitável e analyzeCase com dose fora da escala');
+  if (typeof app.parseDoseInput === 'function' && typeof app.addApp === 'function') {
+    const iso = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
+    const caso = (dose, quizes) => {
+      app.state = {
+        _v: 5, cfg: { drugId: 'mounjaro', nome: 'Reg', sexo: 'M', indic: 'obesidade', peso_inicial: 100, inicio: iso(189), altura_cm: 170, alertas: {} },
+        apps: [120, 60, 32, 4].map((d, i) => ({ id: 'r' + i, drugId: 'mounjaro', date: iso(d), time: '08:00', dose: i === 0 ? '2.5' : dose, local: 'abdomen' })),
+        pesos: [[189, 100], [120, 92], [60, 88], [30, 87.5], [1, 87.4]].map(([d, v]) => ({ date: iso(d), valor: v })),
+        medidas: [], quizes: quizes || [], medHistory: [], applicationPauses: [],
+      };
+      return app.analyzeCase().doseRec;
+    };
+    const intensos = [3, 8, 13].map(d => ({ date: iso(d), efeitos: 5 }));
+    await test('regressão: dose na escala (platô a 10 mg) continua "escalada para 12.5mg"', () => {
+      const r = caso('10'); eq(r.acao, 'escalar'); ok(/escalada para \*\*12\.5mg\*\*/.test(r.texto), r.texto.slice(0, 120));
+    });
+    await test('regressão: efeitos intensos a 10 mg continua "redução para 7.5mg"', () => {
+      const r = caso('10', intensos); eq(r.acao, 'manter_ou_reduzir'); ok(/redução para 7\.5mg/.test(r.texto));
+    });
+    await test('3,75 mg no platô → escalada para o 1º degrau acima (5 mg), não "dose máxima"', () => {
+      const r = caso('3.75'); eq(r.acao, 'escalar'); ok(/escalada para \*\*5mg\*\*/.test(r.texto), r.texto.slice(0, 120)); ok(!/dose máxima/.test(r.texto));
+    });
+    await test('3,75 mg com efeitos intensos → redução para o último degrau abaixo (2,5 mg)', () => {
+      const r = caso('3.75', intensos); eq(r.acao, 'manter_ou_reduzir'); ok(/redução para 2\.5mg/.test(r.texto), r.texto);
+    });
+    await test('abaixo do 1º degrau (1 mg) no platô → escalada para 2,5 mg', () => {
+      const r = caso('1'); eq(r.acao, 'escalar'); ok(/escalada para \*\*2\.5mg\*\*/.test(r.texto));
+    });
+    await test('acima do máximo (20 mg) no platô → "Platô em dose máxima" (não há degrau acima)', () => {
+      const r = caso('20'); eq(r.acao, 'reavaliar'); ok(/Platô em dose máxima \(15mg/.test(r.texto));
+    });
+    await test('parseDoseInput: vírgula, ponto e rejeições', () => {
+      eq(app.parseDoseInput('3,75'), 3.75); eq(app.parseDoseInput('3.75'), 3.75); eq(app.parseDoseInput(' 5 '), 5); eq(app.parseDoseInput(',5'), 0.5);
+      ['0', '0,0', '-1', '-3,75', '', '   ', 'abc', '3,7,5', '1e3', '5mg', 'NaN', 'Infinity', null, undefined].forEach(v => ok(Number.isNaN(app.parseDoseInput(v)), 'deveria rejeitar ' + JSON.stringify(v)));
+    });
+    await test('doseScaleStatus: na escala, fora da escala, acima do máximo', () => {
+      const d = vm.runInContext('DRUGS.mounjaro', app);
+      eq(app.doseScaleStatus(5, d), 'in_scale'); eq(app.doseScaleStatus(3.75, d), 'off_scale'); eq(app.doseScaleStatus(20, d), 'above_max'); eq(app.doseScaleStatus(NaN, d), 'invalid');
+    });
+    const base = () => { app.state = app.defaultState(); app.state.cfg.drugId = 'mounjaro'; };
+    const f = (dose) => ({ date: iso(0), time: '08:00', dose, local: 'Coxa esq.', jejum: 'sim', notes: '' });
+    await test('registrar 3,75 (vírgula) grava "3.75" no mesmo formato de hoje', () => {
+      base(); const r = app.addApp(f('3,75')); ok(r.ok, r.error); eq(r.app.dose, '3.75'); eq(typeof r.app.dose, 'string'); eq(app.state.apps.length, 1);
+    });
+    await test('registrar rejeita 0, negativo, vazio e texto sem gravar nada', () => {
+      base(); ['0', '-2', '', 'abc'].forEach(v => ok(!app.addApp(f(v)).ok, 'deveria rejeitar ' + v)); eq(app.state.apps.length, 0);
+    });
+    await test('acima do máximo só grava com confirmação explícita', () => {
+      base();
+      const r = app.addApp(f('20')); ok(!r.ok); eq(r.code, 'above_max'); eq(r.doseNum, 20); eq(app.state.apps.length, 0);
+      const r2 = app.addApp(f('20'), { confirmAboveMax: true }); ok(r2.ok); eq(r2.app.dose, '20');
+      ok(app.addApp(f('60'), { confirmAboveMax: true }).ok, 'antigo bloqueio de 2× substituído pela confirmação');
+    });
+    await test('editar para 3,75 e para acima do máximo (com/sem confirmação)', () => {
+      base(); const a = app.addApp(f('5')).app;
+      ok(app.updateApp(a.id, f('3,75')).ok); eq(app.state.apps[0].dose, '3.75');
+      const u = app.updateApp(a.id, f('16')); ok(!u.ok); eq(u.code, 'above_max'); eq(app.state.apps[0].dose, '3.75', 'não altera sem confirmação');
+      ok(app.updateApp(a.id, f('16'), { confirmAboveMax: true }).ok); eq(app.state.apps[0].dose, '16');
+      ok(!app.updateApp(a.id, f('-1')).ok); ok(!app.updateApp(a.id, f('texto')).ok); eq(app.state.apps[0].dose, '16');
+    });
+    await test('Painel, adesão e relatório funcionam com dose intermediária', () => {
+      caso('3.75');
+      const a = app.analyzeCase(); ok(a.adesao, 'adesão calculada');
+      try { app.renderDashboard(); } catch (e) { ok(/createLinearGradient/.test(e.message), e.message); } // sandbox sem canvas: só o gráfico falha, depois do herói
+      eq(app.document.getElementById('hero-dose').innerHTML.split('<')[0], '3.75');
+      const html = app.buildSOAPHTML(); ok(html.includes('3.75'), 'relatório mostra a dose');
+    });
+    await test('dose digitada maliciosa nunca chega crua ao HTML', () => {
+      base();
+      ok(!app.addApp(f('<img src=x onerror=alert(1)>')).ok, 'texto rejeitado na validação');
+      app.state.apps.push({ id: 'x', drugId: 'mounjaro', date: iso(1), time: '08:00', dose: '<b>9</b>', local: 'x' }); // dado legado/importado
+      ok(!app.timelineApp(app.state.apps[0]).includes('<b>9'), 'lista escapa');
+      try { app.renderDashboard(); } catch (e) { ok(/createLinearGradient/.test(e.message), e.message); }
+      ok(!app.document.getElementById('hero-dose').innerHTML.includes('<b>'), 'painel escapa');
+      ok(!app.buildSOAPHTML().includes('<b>9'), 'relatório escapa');
+    });
+    await test('dose intermediária persiste: Store.save → Store.load', async () => {
+      base(); ok(app.addApp(f('3,75')).ok);
+      app.Store.save(app.state); await delay(400);
+      const back = await app.Store.load(); eq(back.apps.length, 1); eq(back.apps[0].dose, '3.75');
+    });
+  } else todo('v2.8.0 — parseDoseInput/addApp');
+
   section('LOTE B · PATCH D — rollback da escrita dupla');
   if (app.Store && typeof app.Store.save === 'function') {
     // round-trip IndexedDB (fonte da verdade)

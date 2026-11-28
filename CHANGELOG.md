@@ -2,6 +2,32 @@
 
 Formato: épico de hardening executado em lotes (ver [PRD](PRD_HARDENING_DOSECHECK_PLUS_V2.md) e [prompt](PROMPT-glp-monitor-hardening-v2.md)).
 
+## [2.8.0] — 2026-11-28 — Dose digitável e recomendação com dose fora da escala
+
+### Dose digitável (Nova aplicação e Editar)
+- As chips da escala do medicamento continuam, e o campo manual passou a ser `type="text" inputmode="decimal"`, aceitando **vírgula ou ponto** (ex.: 3,75). Tocar numa chip preenche o campo (formato `3,75`); digitar no campo desmarca a chip.
+- Validação (`parseDoseInput()`): número maior que 0. Rejeita 0, negativo, vazio, texto, `1e3`, `3,7,5` e `5mg`.
+- Avisos abaixo do campo, sempre via `textContent` e **sem bloquear**: "Dose fora da escala padrão" (discreto) e, acima da máxima, "Acima da dose máxima cadastrada (X mg) — será pedida confirmação".
+- **Acima da `dose_maxima` do medicamento:** o antigo bloqueio de 2× foi substituído por uma **confirmação explícita** ("Dose acima da máxima" → Revisar / Gravar mesmo assim). Só grava com confirmação, e isso é garantido na camada de dados (`validateAppFields(..., {confirmAboveMax})`, `addApp()` e `updateApp()` devolvem `code:'above_max'` sem gravar). O texto só pede conferência, sem conselho clínico.
+- Gravação no mesmo formato de hoje: string com ponto (`"3.75"`), mesma unidade do medicamento. Sem mudança de schema, e as doses antigas não são tocadas.
+- `saveApp()` passou a usar a função pura `addApp()` (testável).
+
+### analyzeCase() — autorizado só para doses fora da escala
+- Antes: `escala.indexOf(dAtual)` dava -1 para doses intermediárias, e saíam textos errados (3,75 mg em platô → "Platô em dose máxima (15mg)"; com efeitos intensos → "redução para 3.75mg").
+- Agora: `degrauAcima` = primeiro degrau acima da dose atual; `degrauAbaixo` = último degrau abaixo. "Dose máxima" só quando não há degrau acima. **Textos clínicos iguais; `DRUGS` intocado.**
+- Equivalência comprovada: `analyzeCase()` antigo (main) × novo em **264 cenários** (todas as doses da escala dos 10 medicamentos × 6 situações), cobrindo os 6 ramos (`escalar`, `manter_ou_reduzir`, `considerar_escalar`, `manter`, `reavaliar`, `cautela`), com **0 diferenças**.
+- Comportamento mantido: sem degrau abaixo (1º degrau ou dose menor), a redução continua citando a própria dose atual, como já acontecia no 1º degrau.
+
+### Preservação de dados
+- Nenhuma linha de carga, migração ou armazenamento foi alterada (`migrate`, `ensureAppIds`, `loadState`, `Store`, chaves `glp_monitor`/`glp_monitor_v3`). O schema continua 5. Doses existentes só mudam se o usuário editar.
+
+### Testes
+- `test.js` com +15 testes (60 no total): regressão do `analyzeCase()` (10 mg platô → 12.5; efeitos → 7.5), 3,75 mg no platô (→ 5) e com efeitos intensos (→ 2,5), abaixo do 1º degrau (→ 2,5), acima do máximo (→ dose máxima); parsing (vírgula, ponto, 0, negativo, vazio, texto); confirmação acima do máximo no registro e na edição; Painel, adesão e relatório com 3,75; XSS; persistência.
+- Verificado no navegador: chip → campo, digitar desmarca a chip, avisos, confirmação (Revisar não grava; confirmar grava), recarga mantém a dose, layout sem rolagem horizontal em 320, 360, 390 e 412 px.
+
+### Versão
+- `APP_VERSION` e `CACHE` 2.7.0 → 2.8.0 (`dosecheck-v2.8.0`). `ASSETS` igual.
+
 ## [2.7.0] — 2026-11-28 — Editar, excluir e desfazer aplicações
 
 ### Funcionalidade
