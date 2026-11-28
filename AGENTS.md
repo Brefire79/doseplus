@@ -7,10 +7,10 @@ Regras para qualquer agente de IA (Claude Code, Codex, Cursor etc.) trabalhando 
 PWA médico **single-file** que acompanha tratamento com agonistas GLP-1/GIP (Ozempic, Mounjaro, Wegovy, Saxenda…). Codinome interno: *GLP Monitor*; marca na tela: *DOSE Plus*. Produção: Vianexx.
 
 - **No ar:** https://doseplus.netlify.app (Netlify, conta `casatvboxbrefire@gmail.com`, projeto `doseplus`, ID `0a3b89a9-4e0b-4d59-8b6c-4c4dcd3e8a19`).
-- **Repositório:** `Brefire79/doseplus`, branch `main`. **Versão atual:** 2.6.1.
+- **Repositório:** `Brefire79/doseplus`, branch `main`. **Versão atual:** 2.7.0.
 
 - `index.html` — **todo o app** (HTML + CSS + Vanilla JS inline). ~285 KB.
-- `sw.js` — Service Worker, cache offline-first (`dosecheck-v2.6.1`, sempre `dosecheck-v` + `APP_VERSION`).
+- `sw.js` — Service Worker, cache offline-first (`dosecheck-v2.7.0`, sempre `dosecheck-v` + `APP_VERSION`).
 - `manifest.json`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` — PWA.
 - `apple-touch-icon.png`, `favicon-16.png`, `favicon-32.png`, `favicon.ico`, `og-image.png` — ícones do navegador/iOS e prévia de links.
 - `netlify.toml`, `_headers` — deploy e headers (`no-cache` em `/`, `index.html`, `sw.js`).

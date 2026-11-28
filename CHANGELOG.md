@@ -2,6 +2,37 @@
 
 Formato: épico de hardening executado em lotes (ver [PRD](PRD_HARDENING_DOSECHECK_PLUS_V2.md) e [prompt](PROMPT-glp-monitor-hardening-v2.md)).
 
+## [2.7.0] — 2026-11-28 — Editar, excluir e desfazer aplicações
+
+### Funcionalidade
+- Cada aplicação (Painel → últimas 4 e aba Doses → histórico) ganhou os botões **Editar** e **Excluir**.
+- **Editar** abre uma folha escura no estilo iOS com data, hora, dose (chips da escala + campo livre), local, jejum e observações preenchidos. A validação é a mesma do registro (`validateAppFields()`, agora compartilhada com `saveApp()`). O registro mantém `id` e `createdAt` e ganha `updatedAt`.
+- **Excluir** pede confirmação (alerta escuro). A exclusão é **definitiva**, sem `deletedAt`.
+- **Desfazer**: um toast com "Desfazer" fica 8 s na tela depois de marcar uma dose (remove o registro recém-criado) e depois de excluir uma (restaura o **mesmo objeto**, com o mesmo `id` e `createdAt`, na **posição original** do array).
+- **Recálculo**: depois de editar, excluir ou desfazer, a tela visível é renderizada de novo (última dose, contagem e próxima dose, adesão e alerta do `analyzeCase()`, listas). O banner de lembrete (`Alerts`) é reavaliado na hora, sem bipe (`check(silent)`). Não existe contagem de estoque no app, então não há nada a recalcular nesse ponto.
+- **Somente-leitura**: os botões aparecem esmaecidos (`aria-disabled`). Ao tocar, aparece o aviso "Modo somente-leitura: não é possível editar nem excluir aplicações. Exporte um backup em Backup." As funções puras também recusam a operação.
+- `toast()` aceita uma duração opcional e não é mais escondido pelo timer de um toast anterior.
+
+### Dados
+- Sem mudança de schema (continua 5) e sem migração destrutiva. `migrate()` passa a chamar `ensureAppIds()`, que dá um `id` **determinístico** (`lg<i>-<data><hora>`) só aos registros legados que não têm `id` (v1/v2) ou que têm `id` duplicado. Nenhum outro campo é alterado.
+
+### Segurança (XSS)
+- `a.dose` agora passa por `esc()` em `timelineApp()`, no herói do Painel e no relatório SOAP ("Posologia atual" / "Dose atual").
+- O texto do banner de lembrete (`Alerts.showBanner`) passa por `esc()`. Antes, `last.dose` entrava cru no `innerHTML`.
+- O modal de edição usa só `value`/`textContent`. Os botões usam `data-app-id` escapado e um listener delegado, sem `onclick` com dado do usuário.
+
+### Versão / Service Worker
+- `APP_VERSION` e `CACHE` passaram de `2.6.1` para `2.7.0` (`dosecheck-v2.7.0`). `ASSETS` não mudou (nenhum arquivo novo).
+- Verificado no Chrome: com a v2.6.1 instalada e os arquivos trocados pelos da v2.7.0, a 1ª abertura já serve o `index.html` novo (navegação network-first). O SW novo fica em espera e o banner "Nova versão disponível" aparece. Depois de "Atualizar", só o cache `dosecheck-v2.7.0` permanece.
+
+### Testes
+- `test.js`: +8 testes cobrindo editar com recálculo da próxima dose e da adesão (67% → 100%), rejeição de dados inválidos, desfazer marcação recente, excluir e restaurar na mesma posição com o mesmo `createdAt`, bloqueio em somente-leitura, ids legados determinísticos, XSS na lista e persistência `Store.save` → `Store.load`. Total: 43 passam.
+
+### Trade-offs
+- O "Desfazer" só existe enquanto o toast está visível (8 s) e na mesma sessão. Depois disso a exclusão é permanente; para recuperar, só com backup.
+- Se uma nova ação mostrar outro toast, o "Desfazer" anterior expira. A operação anterior já estava salva.
+- O modal é escuro dentro de um app claro, por pedido explícito. Os destaques usam o teal (`--tg-glow`) da paleta.
+
 ## [Docs] — 2026-11-03 — Documentação alinhada ao estado atual
 
 - README: nomes do produto, stack real (IndexedDB + espelho, SRI), funcionalidades de pausa/PIN/backup/atualização, seção de Deploy (conta, projeto, lista exata do zip, aviso contra `netlify deploy --dir=.`), checklist de versão, dados e migração (schema 5), testes.

@@ -222,6 +222,106 @@ async function main() {
     });
   } else todo('v2.5 — funções de pausa/retomada');
 
+  section('v2.7.0 · editar / excluir / desfazer aplicações');
+  if (typeof app.updateApp === 'function' && typeof app.deleteApp === 'function' && typeof app.restoreApp === 'function') {
+    const iso = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
+    const lastOf = () => [...app.state.apps].filter(a => a.drugId === 'mounjaro').sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))[0];
+    const seed = () => {
+      app.state = app.defaultState();
+      app.state.cfg.drugId = 'mounjaro';
+      app.state.apps.push(
+        { id: 'e1', drugId: 'mounjaro', date: iso(21), time: '08:00', dose: '5', local: 'Coxa esq.', jejum: 'sim', notes: '', createdAt: '2026-01-01T08:00:00.000Z' },
+        { id: 'e2', drugId: 'mounjaro', date: iso(14), time: '08:00', dose: '5', local: 'Coxa dir.', jejum: 'sim', notes: '', createdAt: '2026-01-08T08:00:00.000Z' },
+        { id: 'e3', drugId: 'mounjaro', date: iso(7), time: '08:00', dose: '5', local: 'Abdome esq.', jejum: 'nao', notes: '', createdAt: '2026-01-15T08:00:00.000Z' },
+      );
+      app.state.pesos.push({ id: 'p1', date: iso(21), valor: 100 }, { id: 'p2', date: iso(1), valor: 97 });
+    };
+    await test('marcar errado → editar: data/dose atualizadas, próxima dose e adesão recalculadas', () => {
+      seed();
+      // marcação errada: registrada com data 4 dias após a anterior (intervalo fora da janela semanal)
+      app.state.apps.push({ id: 'wrong', drugId: 'mounjaro', date: iso(3), time: '09:00', dose: '7.5', local: 'Abdome dir.', jejum: 'nao', notes: '', createdAt: new Date().toISOString() });
+      const before = app.analyzeCase().adesao;
+      eq(lastOf().date, iso(3));
+      const r = app.updateApp('wrong', { date: iso(0), time: '09:30', dose: '7,5', local: 'Abdome dir.', jejum: 'sim', notes: 'corrigido' });
+      ok(r.ok, r.error);
+      const a = app.state.apps.find(x => x.id === 'wrong');
+      eq(a.date, iso(0)); eq(a.time, '09:30'); eq(a.dose, '7.5'); eq(a.jejum, 'sim'); eq(a.notes, 'corrigido');
+      ok(a.createdAt && a.updatedAt, 'mantém createdAt e grava updatedAt');
+      eq(lastOf().id, 'wrong');
+      const cd = app.computeCountdown(lastOf(), vm.runInContext('DRUGS.mounjaro', app));
+      ok(cd, 'countdown calculado a partir do registro editado');
+      const after = app.analyzeCase().adesao;
+      ok(before && after, 'adesão calculada');
+      ok(Number(before.pct) < 100, 'marcação errada deveria derrubar a adesão, veio ' + before.pct);
+      eq(after.pct, '100', 'após corrigir o intervalo a adesão volta a 100%');
+    });
+    await test('editar rejeita dados inválidos sem alterar o registro', () => {
+      seed();
+      const snap = JSON.stringify(app.state.apps);
+      ok(!app.updateApp('e3', { date: '2026-02-30', time: '08:00', dose: '5', local: 'Coxa esq.' }).ok);
+      ok(!app.updateApp('e3', { date: iso(1), time: '25:00', dose: '5', local: 'Coxa esq.' }).ok);
+      ok(!app.updateApp('e3', { date: iso(1), time: '08:00', dose: '999', local: 'Coxa esq.' }).ok);
+      ok(!app.updateApp('e3', { date: iso(1), time: '08:00', dose: '', local: 'Coxa esq.' }).ok);
+      ok(!app.updateApp('nao-existe', { date: iso(1), time: '08:00', dose: '5', local: 'Coxa esq.' }).ok);
+      eq(JSON.stringify(app.state.apps), snap);
+    });
+    await test('desfazer recém-marcada: remove o registro e a última dose volta à anterior', () => {
+      seed();
+      app.state.apps.push({ id: 'new1', drugId: 'mounjaro', date: iso(0), time: '10:00', dose: '5', local: 'Coxa esq.', createdAt: new Date().toISOString() });
+      const r = app.deleteApp('new1');
+      ok(r.ok); eq(app.state.apps.length, 3); eq(lastOf().id, 'e3');
+    });
+    await test('excluir do histórico → Desfazer restaura mesmo id, createdAt e posição', () => {
+      seed();
+      const original = JSON.stringify(app.state.apps);
+      const r = app.deleteApp('e2');
+      ok(r.ok); eq(r.index, 1); eq(app.state.apps.length, 2); ok(!app.state.apps.some(a => a.id === 'e2'));
+      const rr = app.restoreApp(r.removed, r.index);
+      ok(rr.ok); eq(JSON.stringify(app.state.apps), original, 'array idêntico ao original');
+      ok(!app.restoreApp(r.removed, r.index).ok, 'restaurar duas vezes não duplica');
+    });
+    await test('modo somente-leitura bloqueia editar/excluir/restaurar', () => {
+      seed();
+      vm.runInContext('_readOnly = true', app);
+      try {
+        const snap = JSON.stringify(app.state.apps);
+        const u = app.updateApp('e1', { date: iso(1), time: '08:00', dose: '5', local: 'Coxa esq.' });
+        const d = app.deleteApp('e1');
+        ok(!u.ok && /somente-leitura/.test(u.error)); ok(!d.ok && /somente-leitura/.test(d.error));
+        ok(!app.restoreApp({ id: 'x' }, 0).ok);
+        eq(JSON.stringify(app.state.apps), snap);
+      } finally { vm.runInContext('_readOnly = false', app); }
+    });
+    await test('registros legados sem id recebem id determinístico e único (sem perda)', () => {
+      const legacy = { cfg: { nome: 'Leg' }, apps: [
+        { date: '2024-01-01', time: '08:00', dose: '5', local: 'abdomen' },
+        { date: '2024-01-01', time: '08:00', dose: '5', local: 'abdomen' },
+        { id: 'keep', date: '2024-01-08', time: '08:00', dose: '5', local: 'coxa' },
+      ] };
+      const r1 = app.migrate(JSON.parse(JSON.stringify(legacy)), 1);
+      const r2 = app.migrate(JSON.parse(JSON.stringify(legacy)), 1);
+      eq(r1.apps.length, 3); ok(r1.apps.every(a => a.id)); eq(new Set(r1.apps.map(a => a.id)).size, 3);
+      eq(r1.apps[2].id, 'keep'); eq(JSON.stringify(r1.apps.map(a => a.id)), JSON.stringify(r2.apps.map(a => a.id)));
+      eq(r1.apps[0].dose, '5'); eq(r1.apps[0].local, 'abdomen');
+    });
+    await test('dose/local/notes maliciosos são escapados na lista (XSS)', () => {
+      const payload = '<img src=x onerror=alert(1)>';
+      const html = app.timelineApp({ id: '"><svg onload=1>', drugId: 'mounjaro', date: iso(1), time: '08:00', dose: payload, local: payload, notes: payload, jejum: 'nao' });
+      ok(!html.includes(payload), 'payload cru no HTML'); ok(html.includes('&lt;img')); ok(html.includes('data-app-id="&quot;&gt;&lt;svg'), 'id escapado no atributo');
+      ok(html.includes('data-app-action="edit"') && html.includes('data-app-action="delete"'));
+    });
+    await test('edição persiste: Store.save → Store.load devolve registro editado', async () => {
+      seed();
+      ok(app.updateApp('e3', { date: iso(6), time: '07:15', dose: '7.5', local: 'Coxa dir.', jejum: 'sim', notes: 'ok' }).ok);
+      ok(app.deleteApp('e1').ok);
+      app.Store.save(app.state); await delay(400);
+      const back = await app.Store.load();
+      eq(back.apps.length, 2); const e3 = back.apps.find(a => a.id === 'e3');
+      eq(e3.time, '07:15'); eq(e3.dose, '7.5'); eq(e3.createdAt, '2026-01-15T08:00:00.000Z');
+      ok(!back.apps.some(a => a.id === 'e1'));
+    });
+  } else todo('v2.7.0 — updateApp/deleteApp/restoreApp');
+
   section('LOTE B · PATCH D — rollback da escrita dupla');
   if (app.Store && typeof app.Store.save === 'function') {
     // round-trip IndexedDB (fonte da verdade)

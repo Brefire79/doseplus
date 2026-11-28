@@ -8,7 +8,7 @@ Acompanhamento clínico completo para tratamento com **agonistas GLP-1 / GIP**. 
 
 **Stack:** Vanilla JS em um único `index.html` · IndexedDB (fonte da verdade) + espelho em `localStorage` · Chart.js 4.4.1, jsPDF 2.5.1 e PapaParse 5.4.1 via CDN com SRI · Service Worker offline-first · sem backend, sem build.
 
-**Versão atual:** 2.6.1 (visível no rodapé do Painel e em Preferências → Atualização de app).
+**Versão atual:** 2.7.0 (visível no rodapé do Painel e em Preferências → Atualização de app).
 
 ---
 
@@ -56,6 +56,7 @@ Acompanhamento clínico completo para tratamento com **agonistas GLP-1 / GIP**. 
   - Intensidade de efeitos adversos (30d)
   - Sugestão de ajuste de dose adaptada à escala da droga
 - **Relatório SOAP:** Subjetivo / Objetivo / Avaliação / Plano, formatado padrão médico, com cabeçalho institucional, tabelas de dados, referências bibliográficas específicas da caneta, assinaturas e aviso legal.
+- **Editar, excluir e desfazer aplicações** (v2.7.0): cada dose no Painel e em Aplicações tem "Editar" (data, hora, dose, local, jejum e observações) e "Excluir" (com confirmação). Após marcar ou excluir, um aviso com "Desfazer" fica 8 s na tela. Próxima dose, adesão e alertas são recalculados na hora. Bloqueado no modo somente-leitura.
 - **Pausa e retomada de aplicações** (v2.5): pausa só as doses do medicamento atual, com data, motivo e anotação; peso, medidas e diário continuam. Alertas ficam suspensos e voltam após a primeira dose pós-retomada.
 - **Proteção por PIN (opcional):** dados cifrados no aparelho (PBKDF2 310 mil iterações → AES-GCM 256). Não há recuperação de PIN.
 - **Backup com integridade:** JSON exportado com envelope e checksum SHA-256; a importação valida antes de sobrescrever qualquer coisa e mostra uma prévia (mesclar ou substituir).
