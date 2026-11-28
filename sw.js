@@ -16,7 +16,8 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      // apaga só caches antigos do próprio app (prefixo dosecheck-); nunca toca IndexedDB/localStorage
+      .then(keys => Promise.all(keys.filter(k => k.indexOf('dosecheck-') === 0 && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
       .catch(err => console.warn('[SW] Activation warning:', err))
   );
